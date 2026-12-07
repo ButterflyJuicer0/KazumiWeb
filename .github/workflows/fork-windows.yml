@@ -48,4 +48,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" KazumiWeb-*.zip KazumiWeb-*.zip.sha256 \
             --title "$GITHUB_REF_NAME" --prerelease --verify-tag \
-            --notes "Fork build: Bangumi search mirror fallback + proxy support, m3u8 gzip fix, server-side Bangumi image cache (/api/image). Built from ${GITHUB_SHA}."
+            --notes "Fork build: Bangumi search mirror fallback + proxy support, m3u8 gzip fix, server-side Bangumi image cache (/api/image) with retry. Built from ${GITHUB_SHA}."

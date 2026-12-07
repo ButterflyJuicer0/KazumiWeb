@@ -80,14 +80,22 @@ void main() {
     late int upstreamHits;
     late int upstreamStatus;
     late String upstreamType;
+    late int dropFirst;
 
     setUp(() async {
       upstreamHits = 0;
       upstreamStatus = HttpStatus.ok;
       upstreamType = 'image/png';
+      dropFirst = 0;
       upstream = await HttpServer.bind('127.0.0.1', 0);
       upstream.listen((req) async {
         upstreamHits++;
+        if (upstreamHits <= dropFirst) {
+          // 模拟连接被中途掐断：不回任何响应直接断开
+          final socket = await req.response.detachSocket(writeHeaders: false);
+          socket.destroy();
+          return;
+        }
         // 留出时间让并发请求在首个响应返回前到达
         await Future<void>.delayed(const Duration(milliseconds: 50));
         req.response.statusCode = upstreamStatus;
@@ -163,6 +171,23 @@ void main() {
       upstreamStatus = HttpStatus.ok;
       final retry = await handler.handle(_imageRequest(target));
       expect(retry.statusCode, 200);
+      expect(upstreamHits, 2);
+    });
+
+    test('retries once when the connection is dropped', () async {
+      dropFirst = 1;
+      final res = await handler
+          .handle(_imageRequest('https://lain.bgm.tv/pic/cover/l/f.png'));
+      expect(res.statusCode, 200);
+      expect(await _body(res), _png);
+      expect(upstreamHits, 2);
+    });
+
+    test('gives up after the second dropped connection', () async {
+      dropFirst = 2;
+      final res = await handler
+          .handle(_imageRequest('https://lain.bgm.tv/pic/cover/l/g.png'));
+      expect(res.statusCode, 302);
       expect(upstreamHits, 2);
     });
 

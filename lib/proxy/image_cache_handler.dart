@@ -25,7 +25,8 @@ class ImageCacheHandler {
     Uri Function(Uri target)? upstreamBuilder,
   })  : _httpClient = httpClient ?? HttpClient(),
         _upstreamBuilder = upstreamBuilder ?? mirrorUrl {
-    _httpClient.connectionTimeout = const Duration(seconds: 10);
+    // 握手被掐时尽快放弃并重试（见 _fetch），不让浏览器干等。
+    _httpClient.connectionTimeout = const Duration(seconds: 5);
     _httpClient.idleTimeout = const Duration(seconds: 15);
     _httpClient.findProxy = (_) => _proxyDirective();
   }
@@ -51,6 +52,10 @@ class ImageCacheHandler {
   static const int maxConcurrentFetches = 8;
 
   static const Duration _fetchTimeout = Duration(seconds: 20);
+
+  /// 瞬时网络错误（握手被掐、连接被重置）的最大尝试次数。实测首个连接
+  /// 偶发建连超时，紧接着重试即成功。
+  static const int _maxAttempts = 2;
 
   final Map<String, Future<_CachedImage?>> _inFlight = {};
   final List<Completer<void>> _waiters = [];
@@ -197,6 +202,23 @@ class ImageCacheHandler {
   }
 
   Future<_CachedImage?> _fetch(Uri target) async {
+    for (var attempt = 1;; attempt++) {
+      try {
+        return await _fetchOnce(target);
+      } catch (e) {
+        final transient = e is HandshakeException ||
+            e is SocketException ||
+            e is TimeoutException ||
+            e is HttpException;
+        if (!transient || attempt >= _maxAttempts) rethrow;
+        logWarn(
+            'ImageCacheHandler: transient failure, retrying ($attempt/$_maxAttempts)',
+            e);
+      }
+    }
+  }
+
+  Future<_CachedImage?> _fetchOnce(Uri target) async {
     final upstream = _upstreamBuilder(target);
     final req = await _httpClient.getUrl(upstream).timeout(_fetchTimeout);
     req.headers.set(HttpHeaders.acceptHeader, 'image/*,*/*;q=0.8');
