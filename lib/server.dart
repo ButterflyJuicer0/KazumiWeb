@@ -21,6 +21,7 @@ import 'package:kazumi_web/modules/search/plugin_search_module.dart';
 import 'package:kazumi_web/plugins/plugins.dart';
 import 'package:dio/dio.dart' show DioException;
 
+import 'package:kazumi_web/proxy/image_cache_handler.dart';
 import 'package:kazumi_web/proxy/proxy_session_store.dart';
 import 'package:kazumi_web/request/core/dio_factory.dart';
 import 'package:kazumi_web/request/core/network_exception.dart';
@@ -46,7 +47,11 @@ class KazumiWebServer {
     required this.library,
     required this.bangumi,
     required this.webDir,
-  }) : _sessionStore = ProxySessionStore() {
+    Directory? imageCacheDir,
+  })  : _sessionStore = ProxySessionStore(),
+        _imageHandler = imageCacheDir == null
+            ? null
+            : ImageCacheHandler(cacheDir: imageCacheDir) {
     _proxyHandler = VideoProxyHandler(sessionStore: _sessionStore);
   }
 
@@ -57,6 +62,9 @@ class KazumiWebServer {
   final Directory webDir;
   final ProxySessionStore _sessionStore;
   late final VideoProxyHandler _proxyHandler;
+
+  /// Bangumi 图片代取 + 磁盘缓存；未提供缓存目录时为 null（接口退回镜像跳转）。
+  final ImageCacheHandler? _imageHandler;
 
   HttpServer? _httpServer;
 
@@ -70,6 +78,8 @@ class KazumiWebServer {
     _httpServer =
         await shelf_io.serve(handler, InternetAddress.anyIPv4, port);
     logInfo('KazumiWebServer: listening on port ${_httpServer!.port}');
+    final imageHandler = _imageHandler;
+    if (imageHandler != null) unawaited(imageHandler.prune());
   }
 
   Future<void> stop() async {
@@ -80,6 +90,7 @@ class KazumiWebServer {
     }
     _sessionStore.clear();
     _proxyHandler.close();
+    _imageHandler?.close();
     await resolver.dispose();
     bangumi.close();
   }
@@ -174,6 +185,9 @@ class KazumiWebServer {
               },
               softError: '评论获取失败，请稍后重试',
             ));
+
+    // ====== Bangumi 图片代取（服务端缓存） ======
+    router.get('/api/image', _handleImage);
 
     // ====== 视频代理 ======
     router.all('/proxy/<token>', (Request request, String token) {
@@ -1018,6 +1032,18 @@ class KazumiWebServer {
       body: jsonEncode(body),
       headers: {'content-type': 'application/json; charset=utf-8'},
     );
+  }
+
+  Future<Response> _handleImage(Request request) async {
+    final handler = _imageHandler;
+    if (handler != null) return handler.handle(request);
+    // 没有缓存目录时退回镜像跳转，行为等同于浏览器自己取图。
+    final target = ImageCacheHandler.allowedTarget(
+        request.url.queryParameters['url'] ?? '');
+    if (target == null) {
+      return _jsonError(400, 'invalid_params', 'unsupported image url');
+    }
+    return Response.found(ImageCacheHandler.mirrorUrl(target).toString());
   }
 
   Response _jsonError(int status, String code, String message) {

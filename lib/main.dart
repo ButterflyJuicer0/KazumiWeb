@@ -114,6 +114,8 @@ class AppState extends ChangeNotifier {
         library: libraryStore,
         bangumi: BangumiService(),
         webDir: webDir,
+        imageCacheDir:
+            Directory('$dataDir${Platform.pathSeparator}image_cache'),
       );
       // 容器/服务化部署惯例：环境变量优先于持久化设置
       final envPort =
