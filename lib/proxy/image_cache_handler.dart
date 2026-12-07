@@ -71,7 +71,7 @@ class ImageCacheHandler {
   }
 
   /// 仅放行 Bangumi 图床：lain.bgm.tv 任意路径，以及
-  /// api.bgm.tv/v0/{subjects|characters|persons}/<id>/image。
+  /// `api.bgm.tv/v0/{subjects|characters|persons}/<id>/image`。
   static Uri? allowedTarget(String raw) {
     final Uri uri;
     try {
